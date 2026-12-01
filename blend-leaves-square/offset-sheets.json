@@ -1,0 +1,11 @@
+{"commands": [
+ {"command": "sketch.create", "params": {"plane": "XY", "name": "Low"}},
+ {"command": "sketch.rectangle.two_point", "params": {"p0": [0, 0], "p1": [40, 10]}},
+ {"command": "sketch.finish", "params": {}},
+ {"command": "surface.patch", "params": {"sketch": "Low", "body_name": "Low"}},
+ {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 5], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "High"}},
+ {"command": "sketch.rectangle.two_point", "params": {"p0": [3, 20], "p1": [43, 30]}},
+ {"command": "sketch.finish", "params": {}},
+ {"command": "surface.patch", "params": {"sketch": "High", "body_name": "High"}},
+ {"command": "surface.blend", "params": {"from": {"body": "Low", "edges": [[20, 10, 0]]}, "to": {"body": "High", "edges": [[23, 20, 5]]}, "continuity": ["g1", "g1"], "stitch": true, "body_name": "Strip"}}
+]}
