@@ -220,6 +220,7 @@ fn distinct_parallel_planes(k: &Kernel, a: &Brep, b: &Brep) -> Result<f64> {
 
 type CircularRims = BTreeMap<[u64; 3], Vec<(RadialSupport, Point3, f64)>>;
 const OP_DISTINCT_RIMS: &str = "boolean::operand_tolerances::distinct_circular_rims";
+const OP_GROWN_CORNER: &str = "boolean::operand_tolerances::grown_corner_beside_an_edge";
 
 /// A cap on a cylindrical wall. The wall continues at the rim's radius. On a sphere or
 /// another varying-radius support, a radial gap at the cap can close immediately beside it.
@@ -363,7 +364,7 @@ fn grown_corner_beside_an_edge(
     let mut straight = Vec::new();
     let mut widest = 0.0f64;
     for id in other.edges().ids() {
-        k.check_cancelled("boolean::operand_tolerances::grown_corner_beside_an_edge")?;
+        k.check_cancelled(OP_GROWN_CORNER)?;
         let e = other.edge(id)?;
         let Some(curve) = e
             .curve
@@ -388,12 +389,18 @@ fn grown_corner_beside_an_edge(
         let apart = p.distance(start + along * line);
         apart >= 0.5 * clearance && apart <= 2.0 * (zone + e_zone)
     };
-    Ok(grown.into_iter().any(|(p, zone)| {
+    for (p, zone) in grown {
+        k.check_cancelled(OP_GROWN_CORNER)?;
         let near = index.near_point(p, 2.0 * (zone + widest));
-        near.into_iter()
+        if near
+            .into_iter()
             .filter_map(|i| straight.get(i))
             .any(|edge| beside(p, zone, edge))
-    }))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether [`tighten_grown_corners`] may change `a` or `b`: a corner of one, wider than its
@@ -1018,6 +1025,35 @@ mod tests {
                 assert_eq!((a.tolerance(), b.tolerance()), before);
             }
         }
+    }
+
+    /// The search for a grown corner beside an edge stops at a cancel among the corners too, not
+    /// only among the edges it reads first.
+    #[test]
+    fn the_search_for_a_grown_corner_stops_at_a_cancel_among_the_corners() {
+        use crate::error::SolidError;
+        use crate::kernel::CancelToken;
+        use crate::primitive::api_primitives::create_box;
+
+        let mut k = Kernel::default();
+        let mut a = create_box(&mut k, Point3::ZERO, 0.6, 0.4, 0.25).unwrap();
+        let b = create_box(&mut k, Point3::new(5.0, 0.0, 0.0), 0.6, 0.4, 0.25).unwrap();
+        let corners: Vec<_> = a.vertices().ids().collect();
+        for &v in &corners {
+            vertex::set_tolerance(&mut a, v, 1.6e-4, true, true).unwrap();
+        }
+        let need = 1e-5;
+        let edges = u64::try_from(b.edges().ids().count()).unwrap();
+        for corner in 1..=u64::try_from(corners.len()).unwrap() {
+            k.set_cancel_token(CancelToken::after_polls(edges + corner));
+            let found = grown_corner_beside_an_edge(&k, &a, &b, need, 0.0);
+            assert!(
+                matches!(found, Err(SolidError::Cancelled { .. })),
+                "corner {corner}: {found:?}"
+            );
+        }
+        k.set_cancel_token(CancelToken::after_polls(u64::MAX));
+        assert!(!grown_corner_beside_an_edge(&k, &a, &b, need, 0.0).unwrap());
     }
 
     /// Two blocks whose faces stand 2e-4 apart, one with a corner grown to 1.6e-4: the matching
